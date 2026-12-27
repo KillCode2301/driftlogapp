@@ -84,7 +84,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                   itemBuilder: (_, i) => Center(
                     child: AspectRatio(
                       aspectRatio: photos[i].photo.aspectRatio,
-                      child: PhotoImage(photos[i].photo),
+                      child: PhotoImage(photos[i].photo, full: true),
                     ),
                   ),
                 ),

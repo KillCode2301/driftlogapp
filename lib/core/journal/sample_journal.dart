@@ -45,7 +45,7 @@ Maya called just after lunch and said the light was too good to waste, so we too
 
 The tide was out. Noah found a crab the size of a coin and named it *Gerald*, then worried about Gerald for the rest of the walk.
 
-![Low tide, a little before six](photo:p-harbour-2)
+![Low tide, a little before six](/api/photos/p-harbour-2)
 
 We talked about the move without either of us calling it **the move**. It helps, somehow, to say it sideways.
 
@@ -81,6 +81,7 @@ We talked about the move without either of us calling it **the move**. It helps,
         shares: [
           ShareLink(
             id: 'k3v9qd',
+            url: 'https://driftlog.example/s/k3v9qd',
             label: 'Priya',
             expiresAt: addDays(now, 5),
             views: 2,
@@ -462,7 +463,9 @@ Me''',
     ),
   ];
 
-  late final List<AccessEvent> accessLog = [
+  late final settings = SettingsInfo(access: _accessLog);
+
+  late final List<AccessEvent> _accessLog = [
     AccessEvent(
       kind: 'AI app',
       client: 'Claude',

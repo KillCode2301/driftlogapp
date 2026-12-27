@@ -1,10 +1,10 @@
+import 'package:driftlogapp/core/journal/entry_text.dart';
 import 'package:driftlogapp/core/journal/models.dart';
 import 'package:driftlogapp/core/theme/drift_text.dart';
 import 'package:driftlogapp/core/widgets/overlays.dart';
 import 'package:driftlogapp/core/widgets/photo_image.dart';
 import 'package:driftlogapp/core/widgets/press.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
@@ -59,7 +59,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   @override
   Widget build(BuildContext context) {
     _dropLinks();
-    final nodes = md.Document(encodeHtml: false).parse(widget.text);
+    final nodes = md.Document(encodeHtml: false).parse(shownText(widget.text));
     final base = context.serif(
       17,
       line: widget.lineHeight,
@@ -151,9 +151,9 @@ class _MarkdownViewState extends State<MarkdownView> {
   }
 
   Photo? _photo(md.Element img) {
-    final src = img.attributes['src'] ?? '';
+    final id = photoIdIn(img.attributes['src'] ?? '');
     for (final p in widget.photos) {
-      if (src == 'photo:${p.id}') return p;
+      if (p.id == id) return p;
     }
     return null;
   }
@@ -168,7 +168,7 @@ class _MarkdownViewState extends State<MarkdownView> {
           borderRadius: BorderRadius.circular(12),
           child: AspectRatio(
             aspectRatio: photo.aspectRatio,
-            child: PhotoImage(photo),
+            child: PhotoImage(photo, full: true),
           ),
         ),
       ),
@@ -310,10 +310,7 @@ class _MarkdownViewState extends State<MarkdownView> {
 
   TextSpan _link(md.Element a) {
     final tap = TapGestureRecognizer()
-      ..onTap = () {
-        Clipboard.setData(ClipboardData(text: a.attributes['href'] ?? ''));
-        showToast(context, 'Link copied');
-      };
+      ..onTap = () => openLink(context, a.attributes['href'] ?? '');
     _links.add(tap);
     return TextSpan(
       text: a.textContent,

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:driftlogapp/core/format/days.dart';
+import 'package:driftlogapp/core/journal/journal_backend.dart';
 import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/journal/models.dart';
 import 'package:driftlogapp/core/routing/routes.dart';
@@ -9,11 +12,72 @@ import 'package:driftlogapp/core/widgets/page_frame.dart';
 import 'package:driftlogapp/core/widgets/press.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
-/// Appearance, shared links, and getting the journal in and out. Import,
-/// export and the restore test need the backend, so their buttons say so.
-class SettingsPage extends StatelessWidget {
+/// Appearance, shared links, backups and who has used the journal. Importing
+/// is done on the web.
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  SettingsInfo? _info;
+  String? _problem;
+  bool _asked = false;
+  bool _exporting = false;
+  bool _testing = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_asked) return;
+    _asked = true;
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final info = await context.journal.settings();
+      if (!mounted) return;
+      setState(() {
+        _info = info;
+        _problem = null;
+      });
+    } on JournalProblem catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+    }
+  }
+
+  Future<void> _export() async {
+    final store = context.journal;
+    setState(() => _exporting = true);
+    await attempt(context, () async {
+      final file = await store.export();
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+    });
+    if (mounted) setState(() => _exporting = false);
+  }
+
+  Future<void> _testRestore() async {
+    final store = context.journal;
+    setState(() => _testing = true);
+    if (await attempt(context, store.runRestoreTest)) await _load();
+    if (mounted) setState(() => _testing = false);
+  }
+
+  String get _backups => switch (_info) {
+    null => _problem ?? 'Loading…',
+    SettingsInfo(backups: null) =>
+      'Backups start once Neon object storage is set up.',
+    SettingsInfo(:final backups?) when backups.latest == null =>
+      'No copy has been made yet.',
+    SettingsInfo(:final backups?) =>
+      'Latest copy ${backups.latest}. ${backups.daily} nightly and '
+          '${backups.monthly} monthly copies kept.',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +89,8 @@ class SettingsPage extends StatelessWidget {
         for (final s in e.shares) (entry: e, link: s),
     ];
     final note = context.sans(13, color: c.faint);
-    void later() => showNotConnected(context);
+    final info = _info;
+    void onWeb() => openLink(context, '${store.origin}/settings');
 
     return DriftPage(
       heading: 'Settings',
@@ -60,30 +125,22 @@ class SettingsPage extends StatelessWidget {
         ]),
         _Section('Import from Reflection', [
           const _Body(
-            'Choose the JSON (or CSV) file Reflection exports. You’ll see what’s '
-            'in it before anything is added.',
+            'Bring in entries and photos that Reflection exported. That needs '
+            'its export folder, so it’s done in Settings on the web.',
           ),
-          _Buttons([
-            PillButton.card('Choose Reflection export…', onTap: later),
-          ]),
-        ]),
-        _Section('Photos from Reflection', [
-          const _Body(
-            'Choose the folder Reflection exported, with entries.json and the '
-            'images folder in it. Each photo goes on the entry it came from, '
-            'once that entry is in Driftlog.',
-          ),
-          _Buttons([
-            PillButton.card('Choose export folder…', onTap: later),
-            PillButton.card('Choose files…', onTap: later),
-          ]),
+          _Buttons([PillButton.card('Open on the web', onTap: onWeb)]),
         ]),
         _Section('Export', [
           _Body(
             'A zip of all ${plural(count, 'entry', 'entries')} as Markdown '
             'files, your photos, and one JSON file with everything.',
           ),
-          _Buttons([PillButton.card('Download everything', onTap: later)]),
+          _Buttons([
+            PillButton.card(
+              _exporting ? 'Preparing the zip…' : 'Download everything',
+              onTap: _exporting ? null : _export,
+            ),
+          ]),
         ]),
         _Section('Backups', [
           const _Body(
@@ -92,7 +149,7 @@ class SettingsPage extends StatelessWidget {
             'months are kept.',
           ),
           const SizedBox(height: 6),
-          Text('Backups show here once the app is connected.', style: note),
+          Text(_backups, style: note),
         ]),
         _Section('Restore test', [
           const _Body(
@@ -101,8 +158,21 @@ class SettingsPage extends StatelessWidget {
             'can be brought back.',
           ),
           const SizedBox(height: 6),
-          Text('No restore test has run yet.', style: note),
-          _Buttons([PillButton.card('Run it now', onTap: later)]),
+          if (info?.restoreTest case final test?)
+            _RestoreResult(test)
+          else
+            Text(
+              info == null
+                  ? _problem ?? 'Loading…'
+                  : 'No restore test has run yet.',
+              style: note,
+            ),
+          _Buttons([
+            PillButton.card(
+              _testing ? 'Testing…' : 'Run it now',
+              onTap: _testing ? null : _testRestore,
+            ),
+          ]),
         ]),
         _Section('Access log', [
           const _Body(
@@ -110,9 +180,52 @@ class SettingsPage extends StatelessWidget {
             'Kept for 90 days.',
           ),
           const SizedBox(height: 4),
-          for (final a in store.accessLog) _AccessRow(a),
+          if (info == null || info.access.isEmpty)
+            Text(
+              info == null ? _problem ?? 'Loading…' : 'Nothing yet.',
+              style: note,
+            )
+          else
+            for (final a in info.access) _AccessRow(a),
         ]),
       ],
+    );
+  }
+}
+
+class _RestoreResult extends StatelessWidget {
+  const _RestoreResult(this.test);
+
+  final RestoreTest test;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final copy = test.copyAt;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        border: Border.all(color: c.line),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${test.ok ? 'Passed' : 'Failed'} · ${stamp(test.at)}',
+            style: context.sans(14, color: test.ok ? c.ink : c.danger),
+          ),
+          if (test.ok)
+            Text(
+              '${test.restored} of ${test.inCopy} entries restored from the '
+              'copy made ${copy == null ? 'earlier' : stamp(copy)}. '
+              '${test.live} in the journal now.',
+              style: context.sans(13, color: c.muted),
+            ),
+          if (test.error case final error?)
+            Text(error, style: context.sans(13, color: c.danger)),
+        ],
+      ),
     );
   }
 }

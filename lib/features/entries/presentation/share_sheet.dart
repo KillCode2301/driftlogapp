@@ -9,6 +9,7 @@ import 'package:driftlogapp/core/widgets/page_frame.dart';
 import 'package:driftlogapp/core/widgets/press.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// The links to one entry, and a form for a new one.
 Future<void> showShareSheet(BuildContext context, String entryId) =>
@@ -58,6 +59,7 @@ class _ShareSheetState extends State<_ShareSheet> {
   int? _days = 7;
   Set<_Part> _include = {_Part.photos};
   String? _fresh;
+  bool _making = false;
 
   @override
   void dispose() {
@@ -65,22 +67,25 @@ class _ShareSheetState extends State<_ShareSheet> {
     super.dispose();
   }
 
-  void _make(Map<_Part, String> offered) {
+  Future<void> _make(Map<_Part, String> offered) async {
+    if (_making) return;
     final store = context.journal;
-    var link = ShareLink(
-      id: store.newId('link'),
-      label: _label.text.trim(),
-      expiresAt: _days == null ? null : store.now.add(Duration(days: _days!)),
-    );
-    for (final p in offered.keys) {
-      link = p.set(link, on: _include.contains(p));
-    }
-    store.addShare(widget.entryId, link);
+    bool has(_Part p) => offered.containsKey(p) && _include.contains(p);
     FocusScope.of(context).unfocus();
-    setState(() {
-      _fresh = link.id;
-      _label.clear();
+    setState(() => _making = true);
+    await attempt(context, () async {
+      _fresh = await store.addShare(
+        widget.entryId,
+        label: _label.text.trim(),
+        days: _days,
+        photos: has(_Part.photos),
+        mood: has(_Part.mood),
+        tags: has(_Part.tags),
+        people: has(_Part.people),
+      );
+      if (mounted) _label.clear();
     });
+    if (mounted) setState(() => _making = false);
   }
 
   @override
@@ -202,10 +207,10 @@ class _ShareSheetState extends State<_ShareSheet> {
             ],
             const SizedBox(height: 20),
             PillButton.filled(
-              'Make link',
+              _making ? 'Making link…' : 'Make link',
               icon: DriftIcons.link,
               height: 48,
-              onTap: () => _make(offered),
+              onTap: _making ? null : () => _make(offered),
             ),
             const SizedBox(height: 12),
             Text(
@@ -434,7 +439,9 @@ class _LinkRowState extends State<_LinkRow> {
                         ),
                         PillButton.soft(
                           'Send',
-                          onTap: () => showNotConnected(context),
+                          onTap: () => SharePlus.instance.share(
+                            ShareParams(uri: Uri.parse(l.url)),
+                          ),
                         ),
                       ],
                       if (widget.offered.isNotEmpty)

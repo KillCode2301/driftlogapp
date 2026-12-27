@@ -49,8 +49,17 @@ String letterHeading(String? title, DateTime day) {
   return (body: text, signOff: '');
 }
 
-/// Photos placed in the text are written as `![caption](photo:id)`.
-final _inlinePhoto = RegExp(r'!\[[^\]]*\]\(photo:([^)\s]+)\)');
+/// Photos placed in the text are written as `![caption](/api/photos/id)`.
+final _inlinePhoto = RegExp(r'!\[[^\]]*\]\(/api/photos/([\w-]+)[^)]*\)');
+final _photoSrc = RegExp(r'^/api/photos/([\w-]+)');
+
+/// The photo a picture's address points at, or null when it isn't ours.
+String? photoIdIn(String src) => _photoSrc.firstMatch(src)?[1];
+
+String inlinePhoto(String id, String? caption) {
+  final alt = (caption ?? '').replaceAll(RegExp(r'[\[\]\n]'), ' ').trim();
+  return '![$alt](/api/photos/$id)';
+}
 
 Set<String> inlinePhotoIds(String body) => {
   for (final m in _inlinePhoto.allMatches(body)) m[1]!,
@@ -58,13 +67,49 @@ Set<String> inlinePhotoIds(String body) => {
 
 String removeInlinePhoto(String body, String id) => body
     .replaceAll(
-      RegExp('\\n*!\\[[^\\]]*\\]\\(photo:${RegExp.escape(id)}\\)\\n*'),
+      RegExp(
+        '\\n*!\\[[^\\]]*\\]\\(/api/photos/${RegExp.escape(id)}(?![\\w-])'
+        '[^)]*\\)\\n*',
+      ),
       '\n\n',
     )
     .trim();
 
+// The web editor keeps an extra blank line as a paragraph holding only
+// "<br />". On the phone it's simply one more empty line in the text field.
+final _breakParagraphs = RegExp(
+  r'\n\n(?:[ \t]*<br\s*/?>[ \t]*\n\n)+',
+  caseSensitive: false,
+);
+final _anyBreak = RegExp(r'<br\s*/?>', caseSensitive: false);
+
+/// Stored text as it's edited here. [storedText] turns it back.
+String editableText(String md) => md
+    .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+    .replaceAllMapped(
+      _breakParagraphs,
+      (m) => '\n' * (2 + _anyBreak.allMatches(m[0]!).length),
+    )
+    .replaceAll(_anyBreak, '\n');
+
+String storedText(String typed) => typed.trim().replaceAllMapped(
+  RegExp(r'\n{3,}'),
+  (m) => '\n\n${'<br />\n\n' * (m[0]!.length - 2)}',
+);
+
+/// Stored text as it's shown: each extra blank line stays a visible one.
+/// U+200B keeps the paragraph from being dropped as empty.
+String shownText(String md) => md
+    .replaceAll(
+      RegExp(r'^[ \t]*<br\s*/?>[ \t]*$', multiLine: true, caseSensitive: false),
+      '\u200B',
+    )
+    .replaceAll(_anyBreak, '\\\n');
+
 /// Plain text from Markdown, good enough for previews and counts.
 String plainText(String md) => md
+    .replaceAll(_anyBreak, ' ')
+    .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
     .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), ' ')
     .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
     .replaceAll(

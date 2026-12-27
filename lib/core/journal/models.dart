@@ -5,14 +5,17 @@ import 'package:flutter/foundation.dart';
 
 /// Where an entry was written.
 enum EntrySource {
-  app('Written here'),
-  mcp('From Claude'),
-  reflection('From Reflection'),
-  api('From scripts');
+  app('Written here', 'app'),
+  mcp('From Claude', 'mcp'),
+  reflection('From Reflection', 'import:reflection'),
+  api('From scripts', 'api');
 
-  const EntrySource(this.filterLabel);
+  const EntrySource(this.filterLabel, this.wire);
 
   final String filterLabel;
+
+  /// What the server calls it.
+  final String wire;
 }
 
 /// "via Claude", "from Reflection", or null for one written in the app.
@@ -27,19 +30,24 @@ String? sourceLabel(EntrySource source, String? client) => switch (source) {
 class Photo {
   const Photo({
     required this.id,
-    required this.seed,
+    this.seed,
     this.caption,
     this.width = 4,
     this.height = 3,
+    this.uploading = false,
   });
 
   final String id;
 
-  /// Picks the picture that stands in for the photo until real ones load.
-  final int seed;
+  /// Picks the painted picture that stands in for a photo in the sample
+  /// journal. Null for a real one.
+  final int? seed;
   final String? caption;
   final int width;
   final int height;
+
+  /// Still on its way to the server, under an id only this phone knows.
+  final bool uploading;
 
   double get aspectRatio => width / height;
 }
@@ -66,10 +74,22 @@ class Revision {
   final String? client;
 }
 
+/// A change an AI app or script made last, which can be undone in one tap.
+@immutable
+class AppChange {
+  const AppChange({required this.revisionId, required this.at, this.client});
+
+  /// The version from before the change.
+  final String revisionId;
+  final DateTime at;
+  final String? client;
+}
+
 @immutable
 class ShareLink {
   const ShareLink({
     required this.id,
+    required this.url,
     this.label = '',
     this.on = true,
     this.expiresAt,
@@ -81,6 +101,7 @@ class ShareLink {
   });
 
   final String id;
+  final String url;
   final String label;
   final bool on;
   final DateTime? expiresAt;
@@ -90,8 +111,6 @@ class ShareLink {
   final bool tags;
   final bool people;
 
-  String get url => 'https://driftlog.example/s/$id';
-
   ShareLink copyWith({
     bool? on,
     bool? photos,
@@ -100,6 +119,7 @@ class ShareLink {
     bool? people,
   }) => ShareLink(
     id: id,
+    url: url,
     label: label,
     on: on ?? this.on,
     expiresAt: expiresAt,
@@ -116,6 +136,7 @@ class Entry {
   const Entry({
     required this.id,
     required this.at,
+    this.zone,
     this.title,
     this.body = '',
     this.tags = const [],
@@ -125,11 +146,18 @@ class Entry {
     this.photos = const [],
     this.revisions = const [],
     this.shares = const [],
+    this.undo,
+    this.updatedAt,
     this.deletedAt,
   });
 
   final String id;
+
+  /// The local time it's about, in [zone].
   final DateTime at;
+
+  /// The time zone it was written in; the journal's own when null.
+  final String? zone;
   final String? title;
   final String body;
   final List<String> tags;
@@ -138,14 +166,32 @@ class Entry {
   final String? client;
   final List<Photo> photos;
 
-  /// Newest first.
+  /// Newest first. Only the sample journal keeps them here; the server's are
+  /// fetched when the history is opened.
   final List<Revision> revisions;
   final List<ShareLink> shares;
+  final AppChange? undo;
+
+  /// The server's mark for the version this one is based on.
+  final String? updatedAt;
   final DateTime? deletedAt;
 
   DateTime get day => dayOf(at);
   String get preview => previewOf(body);
   String? get via => sourceLabel(source, client);
+
+  /// The latest change, when an AI app or script made it.
+  AppChange? get appChange {
+    if (undo != null) return undo;
+    final latest = revisions.firstOrNull;
+    if (latest == null || latest.replacedBy == EntrySource.app) return null;
+    return AppChange(
+      revisionId: latest.id,
+      at: latest.at,
+      client: latest.client,
+    );
+  }
+
   bool get letter => isLetter(tags);
   bool get deep => isDeep(tags);
 
@@ -163,10 +209,13 @@ class Entry {
     List<Photo>? photos,
     List<Revision>? revisions,
     List<ShareLink>? shares,
+    AppChange? Function()? undo,
+    String? updatedAt,
     DateTime? Function()? deletedAt,
   }) => Entry(
     id: id,
     at: at ?? this.at,
+    zone: zone,
     title: title == null ? this.title : title(),
     body: body ?? this.body,
     tags: tags ?? this.tags,
@@ -176,6 +225,8 @@ class Entry {
     photos: photos ?? this.photos,
     revisions: revisions ?? this.revisions,
     shares: shares ?? this.shares,
+    undo: undo == null ? this.undo : undo(),
+    updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt == null ? this.deletedAt : deletedAt(),
   );
 }
@@ -200,6 +251,26 @@ class Tag {
   final DateTime? aboutAt;
   final String? lately;
   final DateTime? latelyAt;
+
+  /// [about] and [lately] can be cleared, so they take a function.
+  Tag copyWith({
+    String? name,
+    bool? person,
+    ({String? text, DateTime? at}) Function()? about,
+    ({String? text, DateTime? at}) Function()? lately,
+  }) {
+    final a = about?.call() ?? (text: this.about, at: aboutAt);
+    final l = lately?.call() ?? (text: this.lately, at: latelyAt);
+    return Tag(
+      id: id,
+      name: name ?? this.name,
+      person: person ?? this.person,
+      about: a.text,
+      aboutAt: a.at,
+      lately: l.text,
+      latelyAt: l.at,
+    );
+  }
 }
 
 /// A thread that runs through several entries.
@@ -272,4 +343,39 @@ class AccessEvent {
   final DateTime at;
   final String? client;
   final String? detail;
+}
+
+/// The last time a backup was loaded and counted.
+@immutable
+class RestoreTest {
+  const RestoreTest({
+    required this.ok,
+    required this.at,
+    this.copyAt,
+    this.restored = 0,
+    this.inCopy = 0,
+    this.live = 0,
+    this.error,
+  });
+
+  final bool ok;
+  final DateTime at;
+
+  /// When the copy it loaded was made.
+  final DateTime? copyAt;
+  final int restored;
+  final int inCopy;
+  final int live;
+  final String? error;
+}
+
+/// The parts of Settings that are asked for when it opens.
+@immutable
+class SettingsInfo {
+  const SettingsInfo({this.backups, this.restoreTest, this.access = const []});
+
+  /// Null when backups aren't set up.
+  final ({String? latest, int daily, int monthly})? backups;
+  final RestoreTest? restoreTest;
+  final List<AccessEvent> access;
 }

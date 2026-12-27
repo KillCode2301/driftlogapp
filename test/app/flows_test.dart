@@ -206,6 +206,22 @@ void main() {
     expect(store.tag(first.id)!.name, 'Zebra');
   });
 
+  testWidgets('shows a new token once, above the form', (tester) async {
+    final store = await openApp(tester, location: '/connections');
+    await tester.ensureVisible(find.text('New token'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Token name, like Shortcuts'),
+      'Backup',
+    );
+    await tester.tap(find.text('New token'));
+    await tester.pumpAndSettle();
+    expect(store.tokens.last.name, 'Backup');
+    expect(
+      find.text('dl_sample_token_that_opens_nothing', skipOffstage: false),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('opens a day from the calendar', (tester) async {
     await openApp(tester, location: Routes.calendar);
     await tester.tap(find.bySemanticsLabel(RegExp('^Thursday, 31 December')));

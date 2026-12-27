@@ -53,6 +53,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final months = groupByMonth(all.take(_shown).toList(), (e) => e.day);
     final memories = tag == null ? store.onThisDay : const <Entry>[];
     final side = sideInset(context, 24);
+    final loaded = store.status.value.loaded;
 
     return StatusBarStyle(
       child: Scaffold(
@@ -63,9 +64,10 @@ class _TimelinePageState extends State<TimelinePage> {
               child: Column(
                 children: [
                   if (tag == null) const _AppHeader() else const PageHeader(),
+                  const _SyncNote(),
                   Expanded(
                     child: Rise(
-                      child: CustomScrollView(
+                      child: _Refreshable(
                         slivers: [
                           SliverPadding(
                             padding: EdgeInsets.symmetric(horizontal: side),
@@ -74,7 +76,9 @@ class _TimelinePageState extends State<TimelinePage> {
                                 if (tag != null)
                                   _TagBanner(tag: tag, count: all.length),
                                 if (memories.isNotEmpty) _OnThisDay(memories),
-                                if (all.isEmpty)
+                                if (all.isEmpty && !loaded)
+                                  const _FirstLoad()
+                                else if (all.isEmpty)
                                   EmptyState(
                                     icon: tag == null
                                         ? DriftIcons.pen
@@ -144,8 +148,135 @@ class _TimelinePageState extends State<TimelinePage> {
   }
 }
 
+/// The scrolling page. Pulling it down asks the server for what's new.
+class _Refreshable extends StatelessWidget {
+  const _Refreshable({required this.slivers});
+
+  final List<Widget> slivers;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.journal;
+    final c = context.colors;
+    if (!store.connected) return CustomScrollView(slivers: slivers);
+    return RefreshIndicator(
+      color: c.ink,
+      backgroundColor: c.card,
+      onRefresh: store.refresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: slivers,
+      ),
+    );
+  }
+}
+
+/// Says so when the server can't be reached, and what's waiting for it.
+class _SyncNote extends StatelessWidget {
+  const _SyncNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ValueListenableBuilder(
+      valueListenable: context.journal.status,
+      builder: (context, s, _) => s.offline && s.loaded
+          ? Semantics(
+              liveRegion: true,
+              child: Container(
+                width: double.infinity,
+                color: c.tag,
+                padding: EdgeInsets.symmetric(
+                  horizontal: sideInset(context, 24),
+                  vertical: 7,
+                ),
+                child: Text(
+                  s.unsent == 0
+                      ? 'Offline. This is the copy on your phone.'
+                      : 'Offline. ${plural(s.unsent, 'change', 'changes')} '
+                            'will be sent when you’re connected.',
+                  style: context.sans(12, color: c.muted),
+                ),
+              ),
+            )
+          : const SizedBox(width: double.infinity),
+    );
+  }
+}
+
+/// Before the first copy of the journal has arrived.
+class _FirstLoad extends StatelessWidget {
+  const _FirstLoad();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget bone(double width, double height) => Align(
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: width,
+        child: Container(
+          height: height,
+          margin: const EdgeInsets.only(top: 10),
+          decoration: BoxDecoration(
+            color: c.tag,
+            borderRadius: BorderRadius.circular(6),
+          ),
+        ),
+      ),
+    );
+    return ValueListenableBuilder(
+      valueListenable: context.journal.status,
+      builder: (context, s, _) => s.offline
+          ? Column(
+              children: [
+                const EmptyState(
+                  icon: DriftIcons.history,
+                  title: 'Can’t reach your journal',
+                  hint: 'Check your connection, then try again.',
+                ),
+                PillButton.outlined(
+                  'Try again',
+                  onTap: context.journal.refresh,
+                ),
+              ],
+            )
+          : Semantics(
+              label: 'Loading your journal',
+              child: Column(
+                children: [
+                  for (var i = 0; i < 5; i++) ...[
+                    const SizedBox(height: 18),
+                    bone(0.25, 12),
+                    bone(0.6, 18),
+                    bone(0.95, 14),
+                  ],
+                ],
+              ),
+            ),
+    );
+  }
+}
+
 class _AppHeader extends StatelessWidget {
   const _AppHeader();
+
+  Future<void> _signOut(BuildContext context) async {
+    final store = context.journal;
+    final unsent = store.status.value.unsent;
+    if (unsent > 0) {
+      final yes = await confirm(
+        context,
+        '${plural(unsent, 'change hasn’t', 'changes haven’t')} reached your '
+        'journal yet. Signing out now loses '
+        '${unsent == 1 ? 'it' : 'them'}.',
+        action: 'Sign out anyway',
+        danger: true,
+      );
+      if (!yes) return;
+    }
+    await store.signOut();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -184,7 +315,7 @@ class _AppHeader extends StatelessWidget {
               item('Trash', Routes.trash),
               item('Settings', Routes.settings),
               menuDivider,
-              menuAction('Sign out', () => context.journal.signedIn = false),
+              menuAction('Sign out', () => _signOut(context)),
             ],
           ),
         ],
