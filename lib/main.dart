@@ -1,6 +1,8 @@
 import 'package:driftlogapp/app/app.dart';
+import 'package:driftlogapp/app/open_journal.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  runApp(const DriftlogApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(DriftlogApp(store: await openJournal()));
 }

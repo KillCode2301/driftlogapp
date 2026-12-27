@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:driftlogapp/core/format/days.dart';
 import 'package:driftlogapp/core/journal/entry_text.dart';
+import 'package:driftlogapp/core/journal/journal_backend.dart';
 import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/journal/models.dart';
 import 'package:driftlogapp/core/theme/drift_text.dart';
@@ -10,16 +13,39 @@ import 'package:driftlogapp/core/widgets/page_frame.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Earlier versions of an entry, newest first.
-class HistoryPage extends StatelessWidget {
+class HistoryPage extends StatefulWidget {
   const HistoryPage(this.entryId, {super.key});
 
   final String entryId;
 
   @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  List<Revision>? _revisions;
+  String? _problem;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_revisions == null && _problem == null) unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final all = await context.journal.revisions(widget.entryId);
+      if (mounted) setState(() => _revisions = all);
+    } on JournalProblem catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final store = context.journal;
-    final revisions = store.entry(entryId)?.revisions ?? const <Revision>[];
+    final revisions = _revisions;
 
     Future<void> restore(Revision r) async {
       final yes = await confirm(
@@ -28,8 +54,11 @@ class HistoryPage extends StatelessWidget {
         action: 'Restore',
       );
       if (!yes || !context.mounted) return;
-      goBack(context);
-      store.restoreRevision(entryId, r.id);
+      final done = await attempt(
+        context,
+        () => store.restoreRevision(widget.entryId, r.id),
+      );
+      if (done && context.mounted) goBack(context);
     }
 
     return DriftPage(
@@ -41,14 +70,25 @@ class HistoryPage extends StatelessWidget {
           'changes this entry. The last 20 are kept.',
           style: context.sans(13, line: 20, color: c.faint),
         ),
-        if (revisions.isEmpty)
+        if (_problem case final problem?)
+          EmptyState(
+            icon: DriftIcons.history,
+            title: 'Can’t show the history',
+            hint: problem,
+          )
+        else if (revisions == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: Text('Loading…', style: context.sans(13, color: c.faint)),
+          )
+        else if (revisions.isEmpty)
           const EmptyState(
             icon: DriftIcons.history,
             title: 'No earlier versions yet',
             hint:
                 'When this entry changes, the version before it is kept here.',
           ),
-        for (final r in revisions)
+        for (final r in revisions ?? const <Revision>[])
           RuledRow(
             vertical: 10,
             child: Column(

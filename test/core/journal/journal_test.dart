@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:driftlogapp/core/format/days.dart';
 import 'package:driftlogapp/core/journal/date_query.dart';
 import 'package:driftlogapp/core/journal/entry_text.dart';
+import 'package:driftlogapp/core/journal/journal_data.dart';
 import 'package:driftlogapp/core/journal/journal_stats.dart';
 import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,7 +62,9 @@ void main() {
   group('entry text', () {
     test('plainText drops the Markdown', () {
       expect(
-        plainText('## Hi\n\n- **one**\n- [two](https://x.co)\n![a](photo:1)'),
+        plainText(
+          '## Hi\n\n- **one**\n- [two](https://x.co)\n![a](/api/photos/1)',
+        ),
         'Hi one two',
       );
       expect(wordCount(''), 0);
@@ -75,9 +80,16 @@ void main() {
     });
 
     test('inline photos are found and removed', () {
-      const body = 'One\n\n![Sea](photo:p1)\n\nTwo';
+      const body = 'One\n\n![Sea](/api/photos/p1)\n\nTwo';
       expect(inlinePhotoIds(body), {'p1'});
       expect(removeInlinePhoto(body, 'p1'), 'One\n\nTwo');
+    });
+
+    test('blank lines from the web editor read and save as they were', () {
+      const stored = 'One\n\n<br />\n\n<br />\n\nTwo\n\nThree';
+      expect(editableText(stored), 'One\n\n\n\nTwo\n\nThree');
+      expect(storedText(editableText(stored)), stored);
+      expect(plainText(stored), isNot(contains('<')));
     });
 
     test('tags are cleaned and compared without case', () {
@@ -118,13 +130,26 @@ void main() {
       }
     });
 
-    test('saving keeps the version before, and restoring brings it back', () {
-      final e = store.entry('rain')!;
-      store.saveEntry(e.copyWith(body: 'New'));
-      final saved = store.entry('rain')!;
-      expect(saved.revisions.first.body, e.body);
-      store.restoreRevision('rain', saved.revisions.first.id);
-      expect(store.entry('rain')!.body, e.body);
+    test(
+      'saving keeps the version before, and restoring brings it back',
+      () async {
+        final e = store.entry('rain')!;
+        store.saveEntry(e.copyWith(body: 'New'));
+        final saved = store.entry('rain')!;
+        expect(saved.revisions.first.body, e.body);
+        await store.restoreRevision('rain', saved.revisions.first.id);
+        expect(store.entry('rain')!.body, e.body);
+      },
+    );
+
+    test('a journal reads back from its own JSON the same', () {
+      final json = store.data.toJson();
+      final again = JournalData.fromJson(
+        jsonDecode(jsonEncode(json)) as Map<String, Object?>,
+        origin: 'https://driftlog.example',
+      );
+      expect(again.toJson(), json);
+      expect(again.entries, hasLength(store.data.entries.length));
     });
 
     test('renaming a tag to a taken name merges the two', () {

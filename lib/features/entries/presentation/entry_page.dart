@@ -546,7 +546,7 @@ class _PhotoStrip extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               child: SizedBox(
                 width: (160 * p.aspectRatio).clamp(90, 280),
-                child: PhotoImage(p),
+                child: PhotoImage(p, full: true),
               ),
             ),
           );
@@ -742,10 +742,8 @@ class _UndoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final latest = entry.revisions.firstOrNull;
-    if (latest == null || latest.replacedBy == EntrySource.app) {
-      return const SizedBox.shrink();
-    }
+    final latest = entry.appChange;
+    if (latest == null) return const SizedBox.shrink();
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.only(left: 16),
@@ -770,7 +768,11 @@ class _UndoBanner extends StatelessWidget {
             color: c.ink,
             weight: FontWeight.w500,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            onTap: () => context.journal.restoreRevision(entry.id, latest.id),
+            onTap: () => attempt(
+              context,
+              () =>
+                  context.journal.restoreRevision(entry.id, latest.revisionId),
+            ),
           ),
         ],
       ),

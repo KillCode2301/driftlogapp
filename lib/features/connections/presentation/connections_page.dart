@@ -8,9 +8,6 @@ import 'package:driftlogapp/core/widgets/page_frame.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-// A stand-in until the app knows the real server.
-const _origin = 'https://driftlog.example';
-
 /// AI apps and scripts that can reach the journal.
 class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage({super.key});
@@ -34,7 +31,7 @@ class ConnectionsPage extends StatelessWidget {
         const SizedBox(height: 32),
         const CapLabel('Server address', size: 12),
         const SizedBox(height: 8),
-        const _CopyField('$_origin/api/mcp'),
+        _CopyField(store.mcpUrl),
         const SizedBox(height: 8),
         Text(
           'In Claude, add it under Settings, Connectors, Add custom connector. '
@@ -67,7 +64,7 @@ class ConnectionsPage extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           'For your own scripts: send one as “Authorization: Bearer dl_…” to '
-          '$_origin/api/v1/entries.',
+          '${store.origin}/api/v1/entries.',
           style: small,
         ),
         for (final t in store.tokens)
@@ -82,7 +79,8 @@ class ConnectionsPage extends StatelessWidget {
               () => store.revokeToken(t.id),
             ),
           ),
-        const _NewToken(),
+        // Keyed, so the rows above can change without it losing the new token.
+        const _NewToken(key: ValueKey('new token')),
       ],
     );
   }
@@ -183,7 +181,7 @@ class _CopyFieldState extends State<_CopyField> {
 }
 
 class _NewToken extends StatefulWidget {
-  const _NewToken();
+  const _NewToken({super.key});
 
   @override
   State<_NewToken> createState() => _NewTokenState();
@@ -191,7 +189,8 @@ class _NewToken extends StatefulWidget {
 
 class _NewTokenState extends State<_NewToken> {
   final _name = TextEditingController();
-  bool _made = false;
+  String? _made;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -199,13 +198,16 @@ class _NewTokenState extends State<_NewToken> {
     super.dispose();
   }
 
-  void _make() {
-    context.journal.addToken(_name.text);
+  Future<void> _make() async {
+    if (_busy) return;
+    final store = context.journal;
     FocusScope.of(context).unfocus();
-    setState(() {
-      _name.clear();
-      _made = true;
+    setState(() => _busy = true);
+    await attempt(context, () async {
+      _made = await store.addToken(_name.text);
+      if (mounted) _name.clear();
     });
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -214,7 +216,7 @@ class _NewTokenState extends State<_NewToken> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_made)
+        if (_made case final token?)
           Container(
             margin: const EdgeInsets.only(top: 12),
             padding: const EdgeInsets.all(14),
@@ -230,7 +232,7 @@ class _NewTokenState extends State<_NewToken> {
                   style: context.sans(13),
                 ),
                 const SizedBox(height: 8),
-                const _CopyField('dl_sample_token_that_opens_nothing'),
+                _CopyField(token),
               ],
             ),
           ),
@@ -248,7 +250,11 @@ class _NewTokenState extends State<_NewToken> {
               ),
             ),
             const SizedBox(width: 8),
-            PillButton.outlined('New token', height: 46, onTap: _make),
+            PillButton.outlined(
+              'New token',
+              height: 46,
+              onTap: _busy ? null : _make,
+            ),
           ],
         ),
       ],

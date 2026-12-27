@@ -1,3 +1,5 @@
+import 'package:driftlogapp/app/app.dart';
+import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/routing/routes.dart';
 import 'package:driftlogapp/features/auth/presentation/sign_in_page.dart';
 import 'package:driftlogapp/features/timeline/presentation/timeline_page.dart';
@@ -32,6 +34,27 @@ void main() {
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(find.byType(SignInPage), findsOneWidget);
+  });
+
+  testWidgets('tells about problems, even ones from before the first screen', (
+    tester,
+  ) async {
+    final store = JournalStore(clock: () => testNow)
+      ..report('Your session ended.');
+    addTearDown(store.dispose);
+    await tester.pumpWidget(DriftlogApp(store: store));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Your session ended.'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Your session ended.'), findsNothing);
+
+    store.report('No, thanks');
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('No, thanks'), findsOneWidget);
+    await tester.pumpAndSettle();
   });
 
   // Any overflow or build error on a screen fails its test.

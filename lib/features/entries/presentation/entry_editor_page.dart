@@ -1,6 +1,7 @@
-import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:driftlogapp/core/format/days.dart';
+import 'package:driftlogapp/core/format/ulid.dart';
 import 'package:driftlogapp/core/journal/entry_text.dart';
 import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/journal/models.dart';
@@ -18,9 +19,12 @@ import 'package:driftlogapp/features/entries/domain/markdown_editing.dart';
 import 'package:driftlogapp/features/entries/presentation/format_bar.dart';
 import 'package:driftlogapp/features/entries/presentation/markdown_controller.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Writes a new entry, or changes the one with [entryId].
+/// Writes a new entry, or changes the one with [entryId]. What's written is
+/// saved a moment after each pause, so nothing is lost if the app stops.
 class EntryEditorPage extends StatefulWidget {
   const EntryEditorPage({super.key, this.entryId, this.day});
 
@@ -39,12 +43,23 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
   final _bodyFocus = FocusNode();
   final _tagField = TextEditingController();
   Entry? _initial;
+
+  /// The text as it was put in the field, to tell whether it was touched.
+  late String _openedText;
   late DateTime _at;
   List<String> _tags = const [];
-  List<Photo> _photos = const [];
   bool _tagging = false;
+  int _adding = 0;
+  Timer? _autosave;
+  late final AppLifecycleListener _lifecycle;
 
   bool get _isNew => widget.entryId == null;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onHide: _save);
+  }
 
   @override
   void didChangeDependencies() {
@@ -56,7 +71,7 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
     final e =
         (_isNew ? null : store.entry(widget.entryId!)) ??
         Entry(
-          id: store.newId('entry'),
+          id: ulid(),
           at: day == null
               ? now
               : DateTime(day.year, day.month, day.day, now.hour, now.minute),
@@ -64,19 +79,25 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
     _initial = e;
     _at = e.at;
     _title.text = e.title ?? '';
-    _body.text = e.body;
+    _body.text = _openedText = editableText(e.body);
     _tags = e.tags;
-    _photos = e.photos;
+    _title.addListener(_saveSoon);
+    _body.addListener(_saveSoon);
   }
 
   @override
   void dispose() {
+    _autosave?.cancel();
+    _lifecycle.dispose();
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
     _tagField.dispose();
     super.dispose();
   }
+
+  List<Photo> get _photos =>
+      context.journal.entry(_initial!.id)?.photos ?? const [];
 
   bool get _isEmpty =>
       _title.text.trim().isEmpty &&
@@ -87,27 +108,52 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
   bool get _changed {
     final e = _initial!;
     return _title.text.trim() != (e.title ?? '') ||
-        _body.text != e.body ||
+        _body.text != _openedText ||
         _at != e.at ||
         _tags.join('\n') != e.tags.join('\n') ||
         _photos.map((p) => p.id).join() != e.photos.map((p) => p.id).join();
   }
 
+  void _saveSoon() {
+    // Moving the cursor counts as a change to the field, but not to the entry.
+    if (!_changed && context.journal.entry(_initial!.id) == null) return;
+    _autosave?.cancel();
+    _autosave = Timer(const Duration(milliseconds: 1500), _save);
+  }
+
+  /// Saves what's written so far. An empty new entry isn't saved unless
+  /// [evenEmpty], for a photo that needs an entry to sit on.
+  void _save({bool evenEmpty = false}) {
+    _autosave?.cancel();
+    final store = context.journal;
+    final e = _initial!;
+    if (_isNew && store.entry(e.id) == null && _isEmpty && !evenEmpty) return;
+    if (!_isNew && !_changed && store.entry(e.id)?.body == e.body) return;
+    final title = _title.text.trim();
+    store.saveEntry(
+      e.copyWith(
+        at: _at,
+        title: () => title.isEmpty ? null : title,
+        // Text nobody touched keeps its exact Markdown.
+        body: _body.text == _openedText ? e.body : storedText(_body.text),
+        tags: _tags,
+      ),
+    );
+  }
+
+  void _discardNew() {
+    _autosave?.cancel();
+    final store = context.journal;
+    if (store.entry(_initial!.id) != null) store.moveToTrash(_initial!.id);
+  }
+
   void _done() {
     _addTag(_tagField.text);
-    if (_isNew && _isEmpty) return context.pop();
-    if (_isNew || _changed) {
-      final title = _title.text.trim();
-      context.journal.saveEntry(
-        _initial!.copyWith(
-          at: _at,
-          title: () => title.isEmpty ? null : title,
-          body: _body.text.trim(),
-          tags: _tags,
-          photos: _photos,
-        ),
-      );
+    if (_isNew && _isEmpty) {
+      _discardNew();
+      return context.pop();
     }
+    _save();
     if (_isNew) {
       context.pushReplacement(Routes.entry(_initial!.id));
     } else {
@@ -116,8 +162,7 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
   }
 
   Future<void> _cancel() async {
-    final losing = _changed && !(_isNew && _isEmpty);
-    if (losing) {
+    if (_changed && !(_isNew && _isEmpty)) {
       final yes = await confirm(
         context,
         _isNew ? 'Discard this entry?' : 'Undo the changes you made just now?',
@@ -126,6 +171,12 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
       );
       if (!yes || !mounted) return;
     }
+    _autosave?.cancel();
+    if (_isNew) {
+      _discardNew();
+    } else {
+      context.journal.revertEntry(_initial!);
+    }
     Navigator.of(context).pop();
   }
 
@@ -133,30 +184,44 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
     _tagField.clear();
     if (cleanTagName(raw).isEmpty) return;
     setState(() => _tags = uniqueTags([..._tags, raw]));
+    _saveSoon();
   }
 
-  void _addPhoto() {
-    final seed = math.Random().nextInt(1 << 20);
-    final photo = Photo(
-      id: context.journal.newId('photo'),
-      seed: seed,
-      width: seed.isEven ? 4 : 3,
-      height: seed.isEven ? 3 : 4,
-    );
-    setState(() => _photos = [..._photos, photo]);
-    showToast(context, 'Added a sample photo');
+  Future<void> _addPhotos() async {
+    final store = context.journal;
+    final List<XFile> picked;
+    try {
+      picked = await ImagePicker().pickMultiImage();
+    } on PlatformException {
+      if (mounted) showToast(context, 'Couldn’t open your photos');
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    _save(evenEmpty: true);
+    setState(() => _adding = picked.length);
+    var failed = 0;
+    for (final file in picked) {
+      try {
+        await store.addPhoto(_initial!.id, await file.readAsBytes());
+      } on Object {
+        failed++;
+      }
+      if (!mounted) return;
+      setState(() => _adding--);
+    }
+    if (failed > 0) {
+      showToast(
+        context,
+        'Couldn’t read ${plural(failed, 'picture', 'pictures')}',
+      );
+    }
   }
 
   void _removePhoto(Photo photo) {
-    setState(() {
-      _photos = [
-        for (final p in _photos)
-          if (p.id != photo.id) p,
-      ];
-    });
     if (inlinePhotoIds(_body.text).contains(photo.id)) {
       _body.text = removeInlinePhoto(_body.text, photo.id);
     }
+    context.journal.removePhoto(_initial!.id, photo.id);
   }
 
   @override
@@ -251,6 +316,7 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
                                 );
                                 if (picked?.value case final at?) {
                                   setState(() => _at = at);
+                                  _saveSoon();
                                 }
                               },
                             ),
@@ -296,11 +362,12 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
                           const SizedBox(height: 24),
                           _PhotoTray(
                             photos: _photos,
-                            onAdd: _addPhoto,
+                            adding: _adding,
+                            onAdd: _addPhotos,
                             onRemove: _removePhoto,
                             onPlace: (p) => _body.draft = insertBlock(
                               _body.draft,
-                              '![${p.caption ?? ''}](photo:${p.id})',
+                              inlinePhoto(p.id, p.caption),
                             ),
                           ),
                           const SizedBox(height: 20),
@@ -371,12 +438,15 @@ class _EntryEditorPageState extends State<EntryEditorPage> {
                     ),
                     Press(
                       label: 'Remove tag $t',
-                      onTap: () => setState(
-                        () => _tags = [
-                          for (final x in _tags)
-                            if (x != t) x,
-                        ],
-                      ),
+                      onTap: () {
+                        setState(
+                          () => _tags = [
+                            for (final x in _tags)
+                              if (x != t) x,
+                          ],
+                        );
+                        _saveSoon();
+                      },
                       child: SizedBox.square(
                         dimension: 36,
                         child: Center(
@@ -535,12 +605,16 @@ class _DashedEdge extends CustomPainter {
 class _PhotoTray extends StatelessWidget {
   const _PhotoTray({
     required this.photos,
+    required this.adding,
     required this.onAdd,
     required this.onRemove,
     required this.onPlace,
   });
 
   final List<Photo> photos;
+
+  /// Pictures still being made ready.
+  final int adding;
   final VoidCallback onAdd;
   final ValueChanged<Photo> onRemove;
   final ValueChanged<Photo> onPlace;
@@ -599,7 +673,9 @@ class _PhotoTray extends StatelessWidget {
                           right: 0,
                           bottom: 0,
                           child: Press(
-                            onTap: () => onPlace(p),
+                            // Its place in the text needs the id the server
+                            // gives it.
+                            onTap: p.uploading ? null : () => onPlace(p),
                             child: Container(
                               margin: const EdgeInsets.fromLTRB(4, 12, 4, 4),
                               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -608,7 +684,7 @@ class _PhotoTray extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(99),
                               ),
                               child: Text(
-                                'Put in text',
+                                p.uploading ? 'Uploading' : 'Put in text',
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
                                 style: context.sans(11, color: Colors.white),
@@ -624,14 +700,19 @@ class _PhotoTray extends StatelessWidget {
             ),
           ),
         Press(
-          onTap: onAdd,
+          onTap: adding > 0 ? null : onAdd,
           child: _Dashed(
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DriftIcon(DriftIcons.photo, size: 16, color: c.faint),
                 const SizedBox(width: 8),
-                Text('Add photos', style: context.sans(13, color: c.faint)),
+                Text(
+                  adding > 0
+                      ? 'Adding ${plural(adding, 'photo', 'photos')}…'
+                      : 'Add photos',
+                  style: context.sans(13, color: c.faint),
+                ),
               ],
             ),
           ),

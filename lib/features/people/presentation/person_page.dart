@@ -264,6 +264,15 @@ class _NoteCard extends StatefulWidget {
 class _NoteCardState extends State<_NoteCard> {
   late final _field = TextEditingController(text: widget.text);
 
+  /// Follows a note changed elsewhere, unless this one is being rewritten.
+  @override
+  void didUpdateWidget(_NoteCard old) {
+    super.didUpdateWidget(old);
+    if (widget.text != old.text && _field.text == (old.text ?? '')) {
+      _field.text = widget.text ?? '';
+    }
+  }
+
   @override
   void dispose() {
     _field.dispose();

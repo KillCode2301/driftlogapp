@@ -1,12 +1,13 @@
+import 'package:driftlogapp/core/journal/journal_backend.dart';
 import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/theme/drift_text.dart';
 import 'package:driftlogapp/core/widgets/controls.dart';
 import 'package:driftlogapp/core/widgets/drift_icon.dart';
 import 'package:driftlogapp/core/widgets/page_frame.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Email and password sign-in. Nothing is checked or sent yet: any email and
-/// a password of eight characters opens the sample journal.
+/// Email and password sign-in, with the same account as on the web.
 class SignInPage extends StatefulWidget {
   const SignInPage({super.key});
 
@@ -18,6 +19,7 @@ class _SignInPageState extends State<SignInPage> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _creating = false;
+  bool _busy = false;
   String? _error;
 
   @override
@@ -27,14 +29,24 @@ class _SignInPageState extends State<SignInPage> {
     super.dispose();
   }
 
-  void _submit() {
-    final error = !_email.text.contains('@')
+  Future<void> _submit() async {
+    if (_busy) return;
+    final email = _email.text.trim();
+    final error = !email.contains('@')
         ? 'Enter your email address.'
         : _password.text.length < 8
         ? 'Your password has at least 8 characters.'
         : null;
     setState(() => _error = error);
-    if (error == null) context.journal.signedIn = true;
+    if (error != null) return;
+    setState(() => _busy = true);
+    try {
+      await context.journal.signIn(email, _password.text, create: _creating);
+      TextInput.finishAutofillContext();
+    } on JournalProblem catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -139,8 +151,12 @@ class _SignInPageState extends State<SignInPage> {
                                 ),
                               const SizedBox(height: 24),
                               PillButton.filled(
-                                _creating ? 'Create account' : 'Sign in',
-                                onTap: _submit,
+                                _busy
+                                    ? 'One moment…'
+                                    : _creating
+                                    ? 'Create account'
+                                    : 'Sign in',
+                                onTap: _busy ? null : _submit,
                               ),
                               const SizedBox(height: 8),
                               Center(

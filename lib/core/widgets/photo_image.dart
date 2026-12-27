@@ -1,14 +1,21 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:driftlogapp/core/journal/journal_store.dart';
 import 'package:driftlogapp/core/journal/models.dart';
+import 'package:driftlogapp/core/theme/drift_text.dart';
+import 'package:driftlogapp/core/widgets/drift_icon.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Draws a photo. Until real photos load from the backend, each one is a small
-/// painted landscape picked by its seed.
+/// Draws a photo, filling its box. Small places show the thumb; [full] shows
+/// the whole picture, over the thumb until it's there. Photos in the sample
+/// journal are painted.
 class PhotoImage extends StatelessWidget {
-  const PhotoImage(this.photo, {super.key});
+  const PhotoImage(this.photo, {super.key, this.full = false});
 
   final Photo photo;
+  final bool full;
 
   @override
   Widget build(BuildContext context) {
@@ -16,14 +23,92 @@ class PhotoImage extends StatelessWidget {
       image: true,
       label: photo.caption ?? 'Photo',
       child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _Landscape(photo.seed),
-          size: Size.infinite,
-          isComplex: true,
-        ),
+        child: switch (photo.seed) {
+          final seed? => CustomPaint(
+            painter: _Landscape(seed),
+            size: Size.infinite,
+            isComplex: true,
+          ),
+          null => _picture(context),
+        },
       ),
     );
   }
+
+  Widget _picture(BuildContext context) {
+    // Read without listening: a photo never changes.
+    final store = context
+        .getInheritedWidgetOfExactType<JournalScope>()!
+        .notifier!;
+    final blank = ColoredBox(
+      color: context.colors.tag,
+      child: const SizedBox.expand(),
+    );
+    Widget draw({required bool thumb, required Widget waiting}) => Image(
+      image: _StoredPhoto(store, photo.id, thumb: thumb),
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+      frameBuilder: (_, image, frame, atOnce) =>
+          frame == null && !atOnce ? waiting : image,
+      errorBuilder: (context, _, _) => thumb == full
+          ? waiting
+          : ColoredBox(
+              color: context.colors.tag,
+              child: Center(
+                child: DriftIcon(
+                  DriftIcons.photo,
+                  size: 20,
+                  color: context.colors.faint,
+                ),
+              ),
+            ),
+    );
+    final small = draw(thumb: true, waiting: blank);
+    return full ? draw(thumb: false, waiting: small) : small;
+  }
+}
+
+/// A photo from the phone's own files, or from the server the first time.
+class _StoredPhoto extends ImageProvider<_StoredPhoto> {
+  const _StoredPhoto(this.store, this.id, {required this.thumb});
+
+  final JournalStore store;
+  final String id;
+  final bool thumb;
+
+  @override
+  Future<_StoredPhoto> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _StoredPhoto key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    try {
+      final bytes = await store.photoBytes(id, thumb: thumb);
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } on Object {
+      // Forget the failure, so the next time it's shown it's tried again.
+      PaintingBinding.instance.imageCache.evict(this);
+      rethrow;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _StoredPhoto &&
+      other.store == store &&
+      other.id == id &&
+      other.thumb == thumb;
+
+  @override
+  int get hashCode => Object.hash(store, id, thumb);
 }
 
 class _Landscape extends CustomPainter {

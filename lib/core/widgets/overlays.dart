@@ -1,7 +1,9 @@
+import 'package:driftlogapp/core/journal/journal_backend.dart';
 import 'package:driftlogapp/core/theme/drift_text.dart';
 import 'package:driftlogapp/core/widgets/controls.dart';
 import 'package:driftlogapp/core/widgets/drift_icon.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// A sheet that rises from the bottom and stays above the keyboard.
 Future<T?> showDriftSheet<T>(BuildContext context, WidgetBuilder builder) {
@@ -134,23 +136,49 @@ class MoreMenu extends StatelessWidget {
 }
 
 /// A small pill that rises near the bottom and fades by itself.
-void showToast(BuildContext context, String message) {
-  final overlay = Overlay.of(context, rootOverlay: true);
+void showToast(BuildContext context, String message) =>
+    showToastOn(Overlay.of(context, rootOverlay: true), message);
+
+/// [long] is for news nobody asked for, which takes longer to notice.
+void showToastOn(OverlayState overlay, String message, {bool long = false}) {
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (_) => _Toast(message: message, onDone: () => entry.remove()),
+    builder: (_) =>
+        _Toast(message: message, long: long, onDone: () => entry.remove()),
   );
   overlay.insert(entry);
 }
 
-/// For buttons whose work needs the backend.
-void showNotConnected(BuildContext context) =>
-    showToast(context, 'Not connected to your journal yet');
+/// Runs [work] and tells the person if it fails. True when it went well.
+Future<bool> attempt(BuildContext context, Future<void> Function() work) async {
+  try {
+    await work();
+    return true;
+  } on JournalProblem catch (e) {
+    if (context.mounted) showToast(context, e.message);
+    return false;
+  }
+}
+
+/// Opens a web address in the browser. Only ordinary links are followed.
+Future<void> openLink(BuildContext context, String link) async {
+  final uri = Uri.tryParse(link);
+  final ok =
+      uri != null &&
+      const {'http', 'https', 'mailto'}.contains(uri.scheme) &&
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!ok && context.mounted) showToast(context, 'This link can’t be opened');
+}
 
 class _Toast extends StatefulWidget {
-  const _Toast({required this.message, required this.onDone});
+  const _Toast({
+    required this.message,
+    required this.long,
+    required this.onDone,
+  });
 
   final String message;
+  final bool long;
   final VoidCallback onDone;
 
   @override
@@ -160,7 +188,7 @@ class _Toast extends StatefulWidget {
 class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   late final AnimationController _at = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2400),
+    duration: Duration(milliseconds: widget.long ? 5500 : 2400),
   )..forward().whenComplete(widget.onDone);
 
   static final _opacity = TweenSequence([
@@ -207,6 +235,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                 ),
                 child: Text(
                   widget.message,
+                  textAlign: TextAlign.center,
                   style: context
                       .sans(13, color: c.ink2)
                       .copyWith(decoration: TextDecoration.none),
