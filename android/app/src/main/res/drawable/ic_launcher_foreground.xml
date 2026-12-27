@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Log lines" mark: two ruled lines and a third that turns into a wave. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="50"
+        android:pivotY="50"
+        android:scaleX="0.82"
+        android:scaleY="0.82"
+        android:translateX="4"
+        android:translateY="4">
+        <path
+            android:pathData="M28,34 H72 M28,50 H60 M28,66 C35,60 42,60 50,66 S65,72 72,66"
+            android:strokeColor="#FBFBF9"
+            android:strokeWidth="7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

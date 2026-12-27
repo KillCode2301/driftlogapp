@@ -18,12 +18,25 @@ Code is grouped by feature. Tests mirror `lib/`.
 ```
 lib/
   main.dart        Entry point
-  app/             Root widget and app-wide wiring
-  core/            Code shared by several features (theme, utilities)
+  app/             Root widget and the router
+  core/
+    format/        Dates and counts as text
+    journal/       Entries, tags, people and the in-memory JournalStore
+    routing/       Every path in the app
+    theme/         Colours, type and the light and dark themes
+    widgets/       Building blocks several features use
   features/
-    home/
-      presentation/
+    analytics/  auth/  calendar/  connections/  entries/  people/  photos/
+    search/  settings/  storylines/  tags/  timeline/  trash/
 ```
+
+The app is UI only for now. `JournalStore` starts with invented sample entries
+and forgets changes on restart, and any email with a password of 8 or more
+characters signs in. Actions that need the server say so in a message.
+
+Import widgets from `package:material_ui/material_ui.dart`, not
+`package:flutter/material.dart`: the router uses the former, and the two don't
+share themes.
 
 Each feature owns its folder, split into layers. Add a layer only when the
 feature needs it:
@@ -37,8 +50,8 @@ feature needs it:
 Rules:
 
 - `core/` never imports from `features/` or `app/`.
-- Features do not import each other. Move shared code to `core/`, and connect
-  features in `app/`.
+- Features do not import each other. Move shared code to `core/`, and link to
+  other features' pages with `core/routing/routes.dart`.
 - Use `package:driftlogapp/...` imports (enforced by the linter).
 
 ## Adding a feature
